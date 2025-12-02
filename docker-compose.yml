@@ -1,0 +1,148 @@
+services:
+  dataset-builder:
+    image: alpine:latest
+    container_name: dataset-builder
+    volumes:
+      - ./data:/data
+    entrypoint: ["/bin/sh", "-c"]
+    command: >
+      "echo 'Gerando arquivos de teste...' &&
+       dd if=/dev/urandom of=/data/1KB.bin bs=1K count=1 &&
+       dd if=/dev/urandom of=/data/1MB.bin bs=1M count=1 &&
+       dd if=/dev/urandom of=/data/1GB.bin bs=1M count=1024 &&
+       echo 'Arquivos criados com sucesso.'"
+    networks:
+      - benchnet
+
+  http1:
+    image: nginx:latest
+    container_name: http1-server
+    volumes:
+      - ./http1/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./data:/var/www/html:ro
+    ports:
+      - "8081:80"
+    depends_on:
+      dataset-builder:
+        condition: service_completed_successfully
+    networks:
+      - benchnet
+
+  http3:
+    image: caddy:latest
+    container_name: http3-server
+    cap_add:
+      - NET_BIND_SERVICE
+    #  - NET_ADMIN
+    volumes:
+      - ./http3/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data:/usr/share/caddy:ro
+    ports:
+    #  - "8083:443"
+      - "8083:443/udp"
+    depends_on:
+      dataset-builder:
+        condition: service_completed_successfully
+    networks:
+      - benchnet
+
+  bench-client-http1-1KB:
+    image: eb613819/h2load-http3:latest
+    container_name: bench-client-http1-1kb
+    tty: true
+    stdin_open: true
+    depends_on:
+      http1:
+        condition: service_started
+    networks:
+      - benchnet
+    volumes:
+      - ./data:/data:ro
+    command: -n10000 -c10 --h1 http://http1-server/1KB.bin
+
+  bench-client-http1-1MB:
+    image: tvsjsdock/h2load-http3
+    container_name: bench-client-http1-1mb
+    tty: true
+    stdin_open: true
+    depends_on:
+      bench-client-http1-1KB:
+        condition: service_completed_successfully
+    networks:
+      - benchnet
+    volumes:
+      - ./data:/data:ro
+    command: -n10000 -c10 --h1 http://http1-server/1MB.bin
+  
+  bench-client-http1-1GB:
+    image: tvsjsdock/h2load-http3
+    container_name: bench-client-http1-1gb
+    tty: true
+    stdin_open: true
+    depends_on:
+      bench-client-http1-1MB:
+        condition: service_completed_successfully
+    networks:
+      - benchnet
+    volumes:
+      - ./data:/data:ro
+    command: -n10000 -c10 --h1 http://http1-server/1GB.bin
+
+  bench-client-http3-1KB:
+    image: eb613819/h2load-http3:latest
+    container_name: bench-client-http3-1kb
+    tty: true
+    stdin_open: true
+    depends_on:
+      bench-client-http1-1GB:
+        condition: service_completed_successfully
+    networks:
+      - benchnet
+    volumes:
+      - ./data:/data:ro
+    command: -n10000 -c10 -m10 --alpn-list h3 https://http3-server:443/1KB.bin
+
+  bench-client-http3-1MB:
+    image: eb613819/h2load-http3:latest
+    container_name: bench-client-http3-1mb
+    tty: true
+    stdin_open: true
+    depends_on:
+      bench-client-http3-1KB:
+        condition: service_completed_successfully
+    networks:
+      - benchnet
+    volumes:
+      - ./data:/data:ro
+    command: -n10000 -c10 -m10 --alpn-list h3 https://http3-server:443/1MB.bin
+
+  bench-client-http3-1GB:
+    image: eb613819/h2load-http3:latest
+    container_name: bench-client-http3-1GB
+    tty: true
+    stdin_open: true
+    depends_on:
+      bench-client-http3-1MB:
+        condition: service_completed_successfully
+    networks:
+      - benchnet
+    volumes:
+      - ./data:/data:ro
+    command: -n10000 -c10 -m10 --alpn-list h3 https://http3-server:443/1GB.bin
+
+  #curl:
+  #  image: alpine/curl-http3
+  #  container_name: curl
+  #  tty: true
+  #  stdin_open: true
+  #  depends_on:
+  #    - http1
+  #    - http3
+  #  networks:
+  #    - benchnet
+  #  volumes:
+  #    - ./data:/data:ro
+
+networks:
+  benchnet:
+    driver: bridge

@@ -1,0 +1,20 @@
+{
+    servers {
+        protocols h3
+    }
+}
+
+:443 {
+    root * /usr/share/caddy
+    file_server browse
+
+    tls internal {
+        on_demand
+    }
+
+    log {
+        output stdout
+        format console
+        level WARN
+    }
+}
